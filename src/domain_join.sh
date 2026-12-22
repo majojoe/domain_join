@@ -26,7 +26,6 @@ FULLY_QUALIFIED_DN=0
 SDDM_CONF_FILE="/etc/sddm.conf"
 KRB5_CONF="/etc/krb5.conf"
 NSSWITCH_FILE="/etc/nsswitch.conf"
-DNS_IP=""
 NTP_SERVERS=""
 SSSD_CONF_FILE="/etc/sssd/sssd.conf"
 KEYTAB_FILE="/etc/krb5.keytab"
@@ -123,7 +122,7 @@ configure_krb5_package() {
                 #realm name
                 sed -i "s/REALM_NAME/${DOMAIN_NAME^^}/g" "${KRB5_CONF}"
                 
-                #realm definiton
+                #realm definition
                 DOMAIN_UPPER=${DOMAIN_NAME^^}
                 REALM_DEFINITION="${DOMAIN_UPPER} = {"
                 DC_DNS_LIST=$(nslookup -type=srv _kerberos._tcp."${DOMAIN_NAME}" | grep "${DOMAIN_NAME}" | pcregrep -o1 "(\S+)\.$")
@@ -156,7 +155,7 @@ find_ntp_servers() {
         DOMAIN_NAME="${1}"
         NTP_SERVERS_LIST=""
         
-        #realm definiton
+        #realm definition
         DOMAIN_UPPER=${DOMAIN_NAME^^}
         DC_DNS_LIST=$(nslookup -type=srv _kerberos._tcp."${DOMAIN_NAME}" | grep "${DOMAIN_NAME}" | pcregrep -o1 "(\S+)\.$")
         DC_LIST=()
@@ -177,7 +176,7 @@ install_krb5_package() {
         apt install krb5-user -y
 }
 
-# set the domanin name in realmd configuration
+# set the domain name in realmd configuration
 # first param: domain name
 set_domain_realmd() {
         local DOMAIN_NAME
@@ -189,7 +188,7 @@ set_domain_realmd() {
         fi
 }
 
-# set the domanin in /etc/hosts
+# set the domain in /etc/hosts
 # first param: domain name
 set_domain_hosts() {
         local DOMAIN_NAME
@@ -208,7 +207,6 @@ set_domain_hosts() {
 # set the timeserver to use
 # first param:  list with ntp servers 
 set_timeserver() {
-        local NTP_SERVER
         local DOMAIN_CONTROLLERS
         
         DOMAIN_CONTROLLERS="${1}"
@@ -266,7 +264,7 @@ configure_shares() {
                 for i in ${DRIVE_LIST}; do
                         i=$(echo "${i}" | tr -d "'")
                         MNT_POINT=$(echo "${i}" | tr -d '$')
-                        MOUNT_STR="volume fstype=\"cifs\" server=\"${FILE_SERVER}\" path=\"${i}\" mountpoint=\"/media/%(USER)/${MNT_POINT}\" options=\"iocharset=utf8,nosuid,nodev,echo_interval=15,sec=krb5i,cruid=%(USERUID),${FILESERVER_OPTIONS}\" uid=\"5000-999999999\""
+                        MOUNT_STR="volume fstype=\"cifs\" server=\"${FILE_SERVER}\" path=\"${i}\" mountpoint=\"/media/%(USER)/${MNT_POINT}\" options=\"dir_mode=0700,iocharset=utf8,nosuid,nodev,echo_interval=15,sec=krb5i,cruid=%(USERUID),_netdev,nofail,${FILESERVER_OPTIONS}\" uid=\"5000-999999999\""
                         if [ -f "${PAM_MOUNT_FILE}" ]; then
                                 xmlstarlet ed --inplace -s '/pam_mount' -t elem -n "${MOUNT_STR}" "${PAM_MOUNT_FILE}"
                         else
@@ -376,6 +374,15 @@ allow_xrdp_login() {
         if [ -f ${SSSD_CONF_FILE} ]; then
                 sed -i '/^\[domain\/.*/a ad_gpo_access_control = enforcing\nad_gpo_map_remote_interactive = +xrdp-sesman' "${SSSD_CONF_FILE}"
         fi
+}
+
+remove_sssd_services_line() {
+
+    if [ -f ${SSSD_CONF_FILE} ]; then
+        sed -i '/^services[[:space:]]=[[:space:]]*/d' "${SSSD_CONF_FILE}" 2>/dev/null
+    fi
+
+    return 0
 }
 
 # correct the krb5 template name
@@ -542,5 +549,8 @@ correct_krb5_template_name
 
 #correct input method for sddm - no onscreen keyboard anymore (if sddm is used). 
 correct_input_method
+
+# remove line in sssd.conf with 'services = nss, pam'
+remove_sssd_services_line
 
 echo "############### DOMAIN JOIN  AND SHARES CONFIGURATION SUCCESSFULL #################"
