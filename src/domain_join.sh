@@ -125,7 +125,7 @@ configure_krb5_package() {
                 #realm definition
                 DOMAIN_UPPER=${DOMAIN_NAME^^}
                 REALM_DEFINITION="${DOMAIN_UPPER} = {"
-                DC_DNS_LIST=$(nslookup -type=srv _kerberos._tcp."${DOMAIN_NAME}" | grep "${DOMAIN_NAME}" | pcregrep -o1 "(\S+)\.$")
+                DC_DNS_LIST=$(nslookup -type=srv _kerberos._tcp."${DOMAIN_NAME}" | grep "${DOMAIN_NAME}" | pcre2grep -o1 "(\S+)\.$")
                 DC_LIST=()
                 while IFS= read -r DC; do
                         DC_LIST+=("${DC}")
@@ -157,7 +157,7 @@ find_ntp_servers() {
         
         #realm definition
         DOMAIN_UPPER=${DOMAIN_NAME^^}
-        DC_DNS_LIST=$(nslookup -type=srv _kerberos._tcp."${DOMAIN_NAME}" | grep "${DOMAIN_NAME}" | pcregrep -o1 "(\S+)\.$")
+        DC_DNS_LIST=$(nslookup -type=srv _kerberos._tcp."${DOMAIN_NAME}" | grep "${DOMAIN_NAME}" | pcre2grep -o1 "(\S+)\.$")
         DC_LIST=()
         while IFS= read -r DC; do
                 DC_LIST+=("${DC}")
@@ -427,7 +427,7 @@ find_domain_controller () {
         local DOMAIN_NAME
         DOMAIN_NAME="${1}"
         
-        PDC=$(nslookup -type=srv _ldap._tcp.pdc._msdcs."${DOMAIN_NAME}" | grep "_ldap._tcp.pdc._msdcs." | pcregrep -o1 "(\S+)\.$")
+        PDC=$(nslookup -type=srv _ldap._tcp.pdc._msdcs."${DOMAIN_NAME}" | grep "_ldap._tcp.pdc._msdcs." | pcre2grep -o1 "(\S+)\.$")
         
         # check if name is valid, if not, user can enter it manually
         set +e
