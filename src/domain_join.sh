@@ -222,6 +222,35 @@ set_timeserver() {
         systemctl restart systemd-timesyncd.service
 }
 
+set_chrony_timeserver() {
+  local items="$1"
+  local outfile="/etc/chrony/sources.d/ad-ntp.sources"
+  local tmpfile
+  local hosts=()
+  local host
+
+  if [[ -z "$items" ]]; then
+    echo "Error: no timeserver." >&2
+    return 1
+  fi
+
+  read -r -a hosts <<< "$items"
+
+  tmpfile="$(mktemp)" || return 1
+  {
+    printf '# automatically generated with domain_join\n'
+    for host in "${hosts[@]}"; do
+      printf 'server %s iburst\n' "$host"
+    done
+  } > "$tmpfile"
+
+  install -d -m 0755 "$(dirname "$outfile")"
+  install -m 0644 "$tmpfile" "$outfile"
+  rm -f "$tmpfile"
+
+  systemctl restart chrony
+}
+
 # configure available shares for automatic mounting on login
 # first param: domain controller
 configure_shares() { 
@@ -233,13 +262,20 @@ configure_shares() {
         local MOUNT_STR
         local FILE_SERVER
         local CHECKLIST
+        local SMB_COMMAND
         
         PAM_MOUNT_FILE="/etc/security/pam_mount.conf.xml"
         DOMAIN_CONTROLLER="${1}"
         FILE_SERVER=$(dialog --title "fileserver" --inputbox "Enter the fileserver to use for mounting of drives when a user logs in. \\nE.g.: srv-file01.example.local" 12 40 "${DOMAIN_CONTROLLER}" 3>&1 1>&2 2>&3 3>&-) 
-        DRIVE_LIST=$(smbclient -k -N  -U "${JOIN_USER}" -L "${FILE_SERVER}" 2> /dev/null | grep Disk  | grep -v -E "ADMIN\\$|SYSVOL|NETLOGON" | cut -d " " -f 1 | grep -E "[a-zA-Z0-9]{2,}(\\$)*" | tr -d '\t')
-        CHECKLIST=""
 
+        if ( source /etc/os-release && [ "$VERSION_ID" = "22.04" ] ); then
+                SMB_COMMAND=(smbclient -k -N  -U ${JOIN_USER} -L ${FILE_SERVER})
+        else
+                SMB_COMMAND=(smbclient --use-kerberos=required -L ${FILE_SERVER})
+        fi
+
+        DRIVE_LIST=$("${SMB_COMMAND[@]}" 2> /dev/null | grep Disk  | grep -v -E "ADMIN\\$|SYSVOL|NETLOGON|print\\$" | cut -d " " -f 1 | grep -E "[a-zA-Z0-9]{2,}(\\$)*" | tr -d '\t')
+        CHECKLIST=""
 
         if [ -n "${DRIVE_LIST}" ]; then
                 set +e
@@ -504,7 +540,11 @@ set_domain_realmd "${DOMAIN_NAME}"
 set_domain_hosts  "${DOMAIN_NAME}"
 
 #set NTP server
-set_timeserver "${NTP_SERVERS}"
+if systemctl is-active --quiet chrony; then
+        set_chrony_timeserver "${NTP_SERVERS}"
+else
+        set_timeserver "${NTP_SERVERS}"
+fi
 
 DOMAIN_OPTIONS=$(dialog --single-quoted --backtitle "options" --checklist "Fully qualified names:\nChoose if to use fully qualified names: users will be of the form user@domain, not just user. If you have more than one domain in your forrest or any trust relationship, then choose this option.\n" 20 60 3 'use fully qualified names' "" off 3>&1 1>&2 2>&3 3>&-)
 
