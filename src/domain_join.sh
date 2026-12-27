@@ -26,7 +26,6 @@ FULLY_QUALIFIED_DN=0
 SDDM_CONF_FILE="/etc/sddm.conf"
 KRB5_CONF="/etc/krb5.conf"
 NSSWITCH_FILE="/etc/nsswitch.conf"
-DNS_IP=""
 NTP_SERVERS=""
 SSSD_CONF_FILE="/etc/sssd/sssd.conf"
 KEYTAB_FILE="/etc/krb5.keytab"
@@ -123,10 +122,10 @@ configure_krb5_package() {
                 #realm name
                 sed -i "s/REALM_NAME/${DOMAIN_NAME^^}/g" "${KRB5_CONF}"
                 
-                #realm definiton
+                #realm definition
                 DOMAIN_UPPER=${DOMAIN_NAME^^}
                 REALM_DEFINITION="${DOMAIN_UPPER} = {"
-                DC_DNS_LIST=$(nslookup -type=srv _kerberos._tcp."${DOMAIN_NAME}" | grep "${DOMAIN_NAME}" | pcregrep -o1 "(\S+)\.$")
+                DC_DNS_LIST=$(nslookup -type=srv _kerberos._tcp."${DOMAIN_NAME}" | grep "${DOMAIN_NAME}" | pcre2grep -o1 "(\S+)\.$")
                 DC_LIST=()
                 while IFS= read -r DC; do
                         DC_LIST+=("${DC}")
@@ -156,9 +155,9 @@ find_ntp_servers() {
         DOMAIN_NAME="${1}"
         NTP_SERVERS_LIST=""
         
-        #realm definiton
+        #realm definition
         DOMAIN_UPPER=${DOMAIN_NAME^^}
-        DC_DNS_LIST=$(nslookup -type=srv _kerberos._tcp."${DOMAIN_NAME}" | grep "${DOMAIN_NAME}" | pcregrep -o1 "(\S+)\.$")
+        DC_DNS_LIST=$(nslookup -type=srv _kerberos._tcp."${DOMAIN_NAME}" | grep "${DOMAIN_NAME}" | pcre2grep -o1 "(\S+)\.$")
         DC_LIST=()
         while IFS= read -r DC; do
                 DC_LIST+=("${DC}")
@@ -177,7 +176,7 @@ install_krb5_package() {
         apt install krb5-user -y
 }
 
-# set the domanin name in realmd configuration
+# set the domain name in realmd configuration
 # first param: domain name
 set_domain_realmd() {
         local DOMAIN_NAME
@@ -189,7 +188,7 @@ set_domain_realmd() {
         fi
 }
 
-# set the domanin in /etc/hosts
+# set the domain in /etc/hosts
 # first param: domain name
 set_domain_hosts() {
         local DOMAIN_NAME
@@ -208,7 +207,6 @@ set_domain_hosts() {
 # set the timeserver to use
 # first param:  list with ntp servers 
 set_timeserver() {
-        local NTP_SERVER
         local DOMAIN_CONTROLLERS
         
         DOMAIN_CONTROLLERS="${1}"
@@ -224,6 +222,35 @@ set_timeserver() {
         systemctl restart systemd-timesyncd.service
 }
 
+set_chrony_timeserver() {
+  local items="$1"
+  local outfile="/etc/chrony/sources.d/ad-ntp.sources"
+  local tmpfile
+  local hosts=()
+  local host
+
+  if [[ -z "$items" ]]; then
+    echo "Error: no timeserver." >&2
+    return 1
+  fi
+
+  read -r -a hosts <<< "$items"
+
+  tmpfile="$(mktemp)" || return 1
+  {
+    printf '# automatically generated with domain_join\n'
+    for host in "${hosts[@]}"; do
+      printf 'server %s iburst\n' "$host"
+    done
+  } > "$tmpfile"
+
+  install -d -m 0755 "$(dirname "$outfile")"
+  install -m 0644 "$tmpfile" "$outfile"
+  rm -f "$tmpfile"
+
+  systemctl restart chrony
+}
+
 # configure available shares for automatic mounting on login
 # first param: domain controller
 configure_shares() { 
@@ -235,13 +262,20 @@ configure_shares() {
         local MOUNT_STR
         local FILE_SERVER
         local CHECKLIST
+        local SMB_COMMAND
         
         PAM_MOUNT_FILE="/etc/security/pam_mount.conf.xml"
         DOMAIN_CONTROLLER="${1}"
         FILE_SERVER=$(dialog --title "fileserver" --inputbox "Enter the fileserver to use for mounting of drives when a user logs in. \\nE.g.: srv-file01.example.local" 12 40 "${DOMAIN_CONTROLLER}" 3>&1 1>&2 2>&3 3>&-) 
-        DRIVE_LIST=$(smbclient -k -N  -U "${JOIN_USER}" -L "${FILE_SERVER}" 2> /dev/null | grep Disk  | grep -v -E "ADMIN\\$|SYSVOL|NETLOGON" | cut -d " " -f 1 | grep -E "[a-zA-Z0-9]{2,}(\\$)*" | tr -d '\t')
-        CHECKLIST=""
 
+        if ( source /etc/os-release && [ "$VERSION_ID" = "22.04" ] ); then
+                SMB_COMMAND=(smbclient -k -N  -U ${JOIN_USER} -L ${FILE_SERVER})
+        else
+                SMB_COMMAND=(smbclient --use-kerberos=required -L ${FILE_SERVER})
+        fi
+
+        DRIVE_LIST=$("${SMB_COMMAND[@]}" 2> /dev/null | grep Disk  | grep -v -E "ADMIN\\$|SYSVOL|NETLOGON|print\\$" | cut -d " " -f 1 | grep -E "[a-zA-Z0-9]{2,}(\\$)*" | tr -d '\t')
+        CHECKLIST=""
 
         if [ -n "${DRIVE_LIST}" ]; then
                 set +e
@@ -266,7 +300,7 @@ configure_shares() {
                 for i in ${DRIVE_LIST}; do
                         i=$(echo "${i}" | tr -d "'")
                         MNT_POINT=$(echo "${i}" | tr -d '$')
-                        MOUNT_STR="volume fstype=\"cifs\" server=\"${FILE_SERVER}\" path=\"${i}\" mountpoint=\"/media/%(USER)/${MNT_POINT}\" options=\"iocharset=utf8,nosuid,nodev,echo_interval=15,sec=krb5i,cruid=%(USERUID),${FILESERVER_OPTIONS}\" uid=\"5000-999999999\""
+                        MOUNT_STR="volume fstype=\"cifs\" server=\"${FILE_SERVER}\" path=\"${i}\" mountpoint=\"/media/%(USER)/${MNT_POINT}\" options=\"dir_mode=0700,iocharset=utf8,nosuid,nodev,echo_interval=15,sec=krb5i,cruid=%(USERUID),_netdev,nofail,${FILESERVER_OPTIONS}\" uid=\"5000-999999999\""
                         if [ -f "${PAM_MOUNT_FILE}" ]; then
                                 xmlstarlet ed --inplace -s '/pam_mount' -t elem -n "${MOUNT_STR}" "${PAM_MOUNT_FILE}"
                         else
@@ -378,6 +412,15 @@ allow_xrdp_login() {
         fi
 }
 
+remove_sssd_services_line() {
+
+    if [ -f ${SSSD_CONF_FILE} ]; then
+        sed -i '/^services[[:space:]]=[[:space:]]*/d' "${SSSD_CONF_FILE}" 2>/dev/null
+    fi
+
+    return 0
+}
+
 # correct the krb5 template name
 correct_krb5_template_name() {
 # add some options to sssd.conf to allow login with xrdp
@@ -420,7 +463,7 @@ find_domain_controller () {
         local DOMAIN_NAME
         DOMAIN_NAME="${1}"
         
-        PDC=$(nslookup -type=srv _ldap._tcp.pdc._msdcs."${DOMAIN_NAME}" | grep "_ldap._tcp.pdc._msdcs." | pcregrep -o1 "(\S+)\.$")
+        PDC=$(nslookup -type=srv _ldap._tcp.pdc._msdcs."${DOMAIN_NAME}" | grep "_ldap._tcp.pdc._msdcs." | pcre2grep -o1 "(\S+)\.$")
         
         # check if name is valid, if not, user can enter it manually
         set +e
@@ -497,7 +540,11 @@ set_domain_realmd "${DOMAIN_NAME}"
 set_domain_hosts  "${DOMAIN_NAME}"
 
 #set NTP server
-set_timeserver "${NTP_SERVERS}"
+if systemctl is-active --quiet chrony; then
+        set_chrony_timeserver "${NTP_SERVERS}"
+else
+        set_timeserver "${NTP_SERVERS}"
+fi
 
 DOMAIN_OPTIONS=$(dialog --single-quoted --backtitle "options" --checklist "Fully qualified names:\nChoose if to use fully qualified names: users will be of the form user@domain, not just user. If you have more than one domain in your forrest or any trust relationship, then choose this option.\n" 20 60 3 'use fully qualified names' "" off 3>&1 1>&2 2>&3 3>&-)
 
@@ -542,5 +589,8 @@ correct_krb5_template_name
 
 #correct input method for sddm - no onscreen keyboard anymore (if sddm is used). 
 correct_input_method
+
+# remove line in sssd.conf with 'services = nss, pam'
+remove_sssd_services_line
 
 echo "############### DOMAIN JOIN  AND SHARES CONFIGURATION SUCCESSFULL #################"
