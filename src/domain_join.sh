@@ -268,7 +268,7 @@ configure_shares() {
         DOMAIN_CONTROLLER="${1}"
         FILE_SERVER=$(dialog --title "fileserver" --inputbox "Enter the fileserver to use for mounting of drives when a user logs in. \\nE.g.: srv-file01.example.local" 12 40 "${DOMAIN_CONTROLLER}" 3>&1 1>&2 2>&3 3>&-) 
 
-        if ( source /etc/os-release && [ "$VERSION_ID" = "22.04" ] ); then
+        if ( source /etc/os-release && ([ "$VERSION_ID" = "22.04" ] || [ "$VERSION_ID" = "24.04" ]) ); then
                 SMB_COMMAND=(smbclient -k -N  -U ${JOIN_USER} -L ${FILE_SERVER})
         else
                 SMB_COMMAND=(smbclient --use-kerberos=required -L ${FILE_SERVER})

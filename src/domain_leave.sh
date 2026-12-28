@@ -64,6 +64,18 @@ correct_dns_if_local_TLD () {
         fi
 }
 
+remove_chrony_timeserver() {
+  local outfile="/etc/chrony/sources.d/ad-ntp.sources"
+
+  if [[ ! -e "$outfile" ]]; then
+    return 0
+  fi
+
+  rm -f -- "$outfile" || return 1
+  systemctl restart chrony
+}
+
+
 #find domain controller
 DNS_IP=$(systemd-resolve --status | grep "DNS Servers" | cut -d ':' -f 2 | tr -d '[:space:]')
 DNS_SERVER_NAME=$(dig +noquestion -x "${DNS_IP}" | grep in-addr.arpa | awk -F'PTR' '{print $2}' | tr -d '[:space:]' )
@@ -111,5 +123,8 @@ fi
 
 #remove domain from hosts file
 remove_domain_hosts "${DOMAIN_NAME}"
+
+# remove time server source if a chrony timeserver
+remove_chrony_timeserver
 
 echo "############### LEFT DOMAIN SUCCESSFULL AND SHARES REMOVED #################"
